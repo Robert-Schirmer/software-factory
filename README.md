@@ -1,148 +1,156 @@
-# software-factory
+# Software Factory
 
-Welcome to your new [Mastra](https://mastra.ai) project! We're excited to see what you build.
+Build and deploy websites by chatting.
 
-This starter provides you with a general-purpose Mastra agent that can research current information, manage multi-step tasks, work with local files, run approved shell commands, and create recurring schedules.
+You describe the site you want to the **Site Manager** in a chat app, or point it at a Figma design or an example website. It plans the work, builds the site in its own GitLab project, and opens a merge request with screenshots. A person reviews and merges the merge request, and merging deploys the site to AWS through GitLab CI/CD. Further changes work the same way: ask in the chat, approve the plan, review the merge request, merge.
 
-## Features
+## How it works
 
-- A local `workspace/` for files and command execution (created under `src/mastra/public/workspace/` when running `mastra dev`)
-- Approval gates for file changes, deletions, and shell commands
-- Conversation memory, generated thread titles, and task tracking
-- Built-in web search and direct web page fetching
-- Recurring schedules that persist across restarts
-- Local libSQL storage and DuckDB observability, with optional Turso storage
-- A bundled Mastra skill that helps coding agents use current Mastra APIs
+```
+ chat ──▶ Site Manager ──▶ plan ──▶ you approve ──▶ builder ──▶ merge request ──▶ you merge ──▶ GitLab CI deploys to AWS
+```
 
-## Get started
+- **Sites:**
+  - Each site lives in its own GitLab project in one group, created by a person beforehand.
+  - Sites are built with [Astro](https://astro.build) and Tailwind CSS from [`templates/astro-site/`](templates/astro-site/).
+  - They're hosted on Amazon S3 through an AWS CDK app in the site's `infra/` folder.
+  - Features that need a server side, such as forms, logins, databases or payments, are added as AWS resources in that CDK app or through a third-party service.
+- **New sites:** the Site Manager gathers requirements in the chat, or reads the Figma design. It summarizes the plan and builds after you reply "yes".
+- **Changes:** with no open merge request, it shows a plan first and builds after approval. While the site's merge request is still open, small feedback goes straight onto it.
+- **Merge request reviews:** ask for a review of any merge request the factory can access. It runs the project's CI and rates the risk low, medium or high, adding a security review for high-risk changes or on request. The result is posted as one comment on the merge request.
+- **Status:** ask what's live, whether the last deploy passed, what merge requests are open, and who can merge.
+- **Developers can change sites directly** with their own merge requests. The factory keeps those changes.
 
-Set your `ANTHROPIC_API_KEY` in `.env` or in your environment, then run:
+### Agents and workflows
+
+| | What it does |
+| --- | --- |
+| **Site Manager** (`agents/site-manager.ts`) | The chat agent. It talks to people, finds sites, gets approvals and starts the workflows. |
+| **Site Planner** | Turns a request into a change plan, or flags requests a website can't do. |
+| **Site Builder** | Writes the code in a work copy of the site, runs the checks and fixes visual defects from screenshots. |
+| **MR Reviewer** and **Security Auditor** | Summarize and risk-rate merge requests, and review high-risk ones for security. |
+| **Reference Viewer** | Opens an example website in a sandboxed browser and describes its look and motion. |
+| Workflows (`workflows/`) | `create-site`, `update-site` (planned change), `iterate-site` (quick feedback on an open merge request), `review-merge-request`. |
+
+All paths are under `src/mastra/`.
+
+## Getting started
+
+**You need:**
+- Node (the version in `.node-version`).
+- A GitLab group for the site projects.
+- An AWS account for hosting.
+- An Anthropic API key for each person; they add it themselves after signing in.
+
+1. **Install:**
+   ```shell
+   npm install
+   npx playwright install --only-shell chromium   # screenshots and example websites
+   cp .env.example .env
+   ```
+2. **Create the factory's GitLab account:**
+   - Make a service account and add it to the sites group with the **Developer** role.
+   - Give it a personal access token with `api` and `write_repository` scopes.
+   - Set `GITLAB_TOKEN` and `GITLAB_GROUP_ID` in `.env`.
+
+   Don't use your own account: the factory refuses tokens that can merge.
+3. **Set up GitLab sign-in:**
+   - In the sites group, go to **Settings → Applications** and add an application:
+     - redirect URI: `http://<address>:4000/factory/auth/callback`, one line per address people use
+     - scope: `read_user`
+     - confidential: yes
+   - In `.env`, set:
+     ```shell
+     GITLAB_OAUTH_CLIENT_ID=...
+     GITLAB_OAUTH_CLIENT_SECRET=...
+     FACTORY_PUBLIC_URL=http://<address>:4000   # several on the same port: comma-separated
+     FACTORY_SECRET=...                         # openssl rand -hex 32
+     FACTORY_ADMIN_TOKEN=...                    # openssl rand -hex 32, the Studio password
+     ```
+4. **Run:**
+   - `npm run dev` while working on the factory.
+   - `npm run build` then `npm run start` otherwise.
+
+   The log shows `Sign-in with GitLab: ON` and the addresses it listens on.
+5. **Open the factory:** people open `http://<address>:4000` and sign in with GitLab. New users land on **Settings** to add their Anthropic API key, and a Figma token if they work from designs.
+
+To try the factory alone on this machine, set `DISABLE_AUTH=true` instead of step 3. The chat app is then at `http://localhost:4000` with no sign-in, using `ANTHROPIC_API_KEY` and `FIGMA_TOKEN` from `.env`.
+
+### Setting up a site
+
+For each new site:
+
+1. Create an empty project in the sites group.
+2. Protect `main` and allow only Maintainers to merge.
+3. Add the AWS CI/CD variables, marked **Protected** and **Masked**: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_DEFAULT_REGION`. You can set them once on the group instead.
+4. Bootstrap the AWS account and region once with `npx cdk bootstrap`.
+5. Ask the Site Manager to create the site in that project.
+
+The [site template README](templates/astro-site/README.md) covers deploys, rollbacks and removing a site.
+
+## Access and security
+
+The factory runs two servers in one process:
+
+| Server | Listens on | What it serves |
+| --- | --- | --- |
+| **Gateway** (`gateway/`) | Only the addresses in `FACTORY_PUBLIC_URL`, port 4000 | The chat app, GitLab sign-in, settings, and an allowlist of API calls |
+| **Mastra** | `localhost` only, port 4111 | The agents, workflows and full API, plus Studio |
+
+- **Only members get in.** Members of the sites group (Developer or above, set with `FACTORY_MIN_ACCESS_LEVEL`) can sign in. Removing someone from the group stops them signing in again.
+- **The gateway forwards very little to Mastra:** chatting with the Site Manager, stopping a reply, and listing, reading or deleting your own conversations. Everything else is refused, and each person's conversations stay separate.
+- **The gateway only listens on the configured addresses.** It looks them up at startup and skips any that aren't this machine's. Restart after Tailscale connects or the machine's IP changes.
+- **Plain http is only encrypted over Tailscale.** On an office LAN or Wi-Fi it isn't, so prefer a Tailscale address for pasting API keys.
+- **Keys:**
+  - Each person's keys are tested before saving and stored encrypted (AES-256-GCM, in `~/.software-factory/user-keys.json`).
+  - They're used only for that person's requests and never shown again in full.
+- **Sessions** last 12 hours in an HttpOnly cookie. **Sign out** revokes the session on the server.
+- **Example websites** open in a sandboxed browser whose traffic can only reach public addresses. Visits are limited to 90 seconds and 60 MB.
+- **Builds are sandboxed:**
+  - New npm libraries are installed by the factory, pinned exactly, with install scripts off.
+  - A builder run stops when its estimated cost reaches `FACTORY_MAX_BUILD_COST`.
+
+## For admins
+
+- **Studio:** at `http://localhost:4111`, reachable from this machine only, with `FACTORY_ADMIN_TOKEN` as the password. Use it to look at traces, workflow runs and replies. Set `FACTORY_ADMIN_USER_ID=gitlab:<your id>` to have Studio chats use your own stored keys.
+- **Feedback review:** at `http://localhost:4111/factory-admin/feedback`.
+  - Lists the thumbs up and down people gave replies, with the conversation around each.
+  - Mark each one reviewed or not applicable, with a note.
+  - Keys: `j`/`k` move, `r` reviewed, `n` not applicable, `u` needs review.
+- **Models:** the models people can pick are defined in `src/mastra/factory/models.ts`.
+  - Claude models run with the person's own key.
+  - Local [Ollama](https://ollama.com) models (`LOCAL_MODEL_LIST`) only handle the chat. They're offered while Ollama has them pulled, and building and reviews still use Claude. Each can show a disclaimer in the chat.
+- **CI for sites:**
+  - Branch pipelines don't run on every push. They run when the factory reviews a merge request, or with **Build → Pipelines → Run pipeline**.
+  - Merges to `main` run one deploy job: `astro check`, then `cdk deploy`.
+  - To require checks before merging, turn on **Settings → Merge requests → Pipelines must succeed**.
+- **Other settings** are in [`.env.example`](.env.example):
+  - `FACTORY_CI_TIMEOUT_MINUTES`
+  - `FACTORY_VISUAL_CHECK`
+  - `FACTORY_MAX_BUILD_COST`
+  - `FACTORY_WORKDIR`
+  - `FACTORY_DATA_DIR`
+  - `OLLAMA_BASE_URL`
+
+## Development
 
 ```shell
-npm run dev
+npm run dev         # factory and chat app, rebuilt on change
+npm test            # unit tests (vitest)
+npm run typecheck   # factory and chat app
 ```
-
-Open [http://localhost:4111](http://localhost:4111) in your browser to access [Mastra Studio](https://mastra.ai/docs/studio/overview).
-
-Select **Agent** in Mastra Studio and try one of these prompts:
-
-- `Get the weather forecast for Austin this weekend.`
-- `Create a landing page for a Japanese sakura festival.`
-- `Check the SPCX stock price now, then check it every minute.`
-
-## Local models with Ollama
-
-Agents can run on local [Ollama](https://ollama.com) models instead of a hosted provider. Use the `ollama()` helper from `src/mastra/ollama.ts` as the agent's model:
-
-```ts
-import { ollama } from '../ollama';
-
-export const localAgent = new Agent({
-  id: 'local-agent',
-  name: 'Local Agent',
-  instructions: '...',
-  model: ollama('qwen3:8b'),
-});
-```
-
-Start Ollama (`ollama serve` or the Ollama app) and pull the model (`ollama pull qwen3:8b`). If any registered agent uses an Ollama model, startup fails with a clear message when Ollama isn't running or the model isn't pulled. Set `OLLAMA_BASE_URL` if Ollama isn't at `http://localhost:11434/v1`.
-
-Pick a model that supports tool calling if the agent uses tools. Provider-native tools such as `webSearchTool` don't work with Ollama models.
-
-The agent asks for approval before it changes files or runs commands. When it creates a schedule, it returns an ID that you can use to pause the schedule.
-
-## Software factory
-
-This project is being built into a software factory for websites: chat with an agent in Studio to create and change sites, reviewed as GitLab merge requests and deployed by GitLab CI/CD. See [`docs/software-factory-plan.md`](docs/software-factory-plan.md).
 
 | Path | What it is |
 | --- | --- |
-| `templates/astro-site/` | Starter for every site repo: Astro + Tailwind site, AWS CDK app (S3 website), `scripts/deploy.sh`, `.gitlab-ci.yml`, `AGENTS.md` |
-| `src/mastra/schemas/` | Schemas for the `.factory/` state in site repos, design tokens, Figma design specs and change plans |
-| `src/mastra/integrations/` | Read-only GitLab and Figma clients |
-| `src/mastra/config.ts` | Factory configuration from `.env` (see `.env.example`) |
-| `src/mastra/auth/` | Sign-in with GitLab, sessions, the settings page and the encrypted key store |
-| `src/mastra/gateway/` | The network-facing gateway: chat app, sign-in pages and the API allowlist |
-| `ui/` | The Site Manager chat app (React), built to `ui/dist` |
+| `src/mastra/agents/`, `workflows/`, `tools/` | The agents, workflows and the Site Manager's tools |
+| `src/mastra/factory/` | Plans, building and checks, screenshots, reviews, models and cost limits |
+| `src/mastra/integrations/` | GitLab and Figma clients, and the proxy that keeps the browser on public addresses |
+| `src/mastra/auth/`, `gateway/` | Sign-in, sessions, the key store, and the network-facing gateway |
+| `src/mastra/admin/` | The feedback review page |
+| `ui/` | The chat app (React), built to `ui/dist` |
+| `templates/astro-site/` | The starter for every site: Astro + Tailwind, the CDK app, CI and `AGENTS.md` |
+| `docs/software-factory-plan.md` | The original design and decisions |
 
-### Sharing the factory with your team
+The project is built with [Mastra](https://mastra.ai). Its APIs change quickly, so read [`AGENTS.md`](AGENTS.md) before changing agent or workflow code. Storage is local: libSQL (`mastra.db`) for conversations and DuckDB (`mastra.duckdb`) for traces.
 
-The factory runs as two servers in one process; `npm run dev` and `npm run start` start both:
-
-| Server | Listens on | What it is |
-| --- | --- | --- |
-| **Gateway** | only the addresses in `FACTORY_PUBLIC_URL` (e.g. LAN IP and Tailscale name, port 4000) | The Site Manager chat app, GitLab sign-in, settings, and a small allowlist of API calls |
-| **Mastra** | `localhost` only (port 4111) | The agents, workflows and full API, plus Studio in development |
-
-Only the gateway is reachable from the network. It forwards just these calls to Mastra:
-- chatting with the Site Manager, and stopping a reply
-- listing, reading and deleting your own Site Manager conversations
-
-Everything else (other agents, workflows, tools, logs, traces, Studio) is refused. Mastra also checks the session the gateway forwards, and keeps each person's conversations separate.
-
-Setup:
-
-1. In the sites group in GitLab, go to **Settings → Applications** and add an application:
-   - redirect URI `http://<this-machine>:4000/factory/auth/callback` (one line per address, if people use several)
-   - scope `read_user`
-   - confidential
-2. In `.env`, set:
-   ```shell
-   GITLAB_OAUTH_CLIENT_ID=...          # from the GitLab application
-   GITLAB_OAUTH_CLIENT_SECRET=...
-   FACTORY_PUBLIC_URL=http://<this-machine>:4000   # several, same port: comma-separated (e.g. LAN IP and Tailscale name)
-   FACTORY_SECRET=...                  # openssl rand -hex 32
-   ```
-3. `npm run build` then `npm run start` (or `npm run dev` while working on the factory). Check the log says `Sign-in with GitLab: ON`.
-4. People open `http://<this-machine>:4000` and sign in with GitLab. Only members of the sites group (Developer or above, `FACTORY_MIN_ACCESS_LEVEL`) get in. New users land on **Settings** to add their Anthropic API key, and a Figma token if they work from designs.
-
-Each person's keys are tested before saving and stored encrypted (AES-256-GCM, `~/.software-factory/user-keys.json`, readable only by this user). They're only used for that person's requests and never shown again in full. Sessions last 12 hours and live in an HttpOnly cookie. **Sign out** revokes the session on the server. Removing someone from the GitLab group stops them signing in again.
-
-**Studio for admins.** Studio is on `http://localhost:4111`, reachable from this machine only. With sign-in on, it has its own login: set `FACTORY_ADMIN_TOKEN` in `.env` (`openssl rand -hex 32`) and enter it as the password on Studio's sign-in screen. Use it to review traces, feedback on replies, and workflow runs, in development and production builds alike. Set `FACTORY_ADMIN_USER_ID=gitlab:<your id>` if chats you run from Studio should use your own stored API keys. Without `FACTORY_ADMIN_TOKEN`, Studio stays locked.
-
-**Merge request reviews and CI.** Site pipelines don't run on every push to a branch. Ask the Site Manager to review a merge request (any GitLab MR the factory's account can access, with Developer access to run CI): it runs the project's CI on the latest commit (or reuses a run already done on it), summarizes the changes with one overall low/medium/high risk (infrastructure, pipeline and deployment changes are always high), adds a security review when the merge request is high risk (or when you ask for a security review), and posts it all as one comment on the MR. Merges to `main` run one deploy job that runs `astro check` and then deploys. People can also run the checks by hand with Build → Pipelines → Run pipeline on the branch. To require checks before merging, turn on Settings → Merge requests → "Pipelines must succeed". Existing sites keep their old `.gitlab-ci.yml` (checks on every MR push) until it's updated from `templates/astro-site/.gitlab-ci.yml` through a merge request; the review still runs their CI. `FACTORY_CI_TIMEOUT_MINUTES` (default 20) sets how long a review waits for CI.
-
-**Libraries.** Plans can add npm libraries when one is the better tool (GSAP for scroll animations, a carousel, Lottie). The plan lists them, and after approval the factory installs the latest version, pinned exactly, outside the builder's sandbox. It commits `package.json` and `package-lock.json` before the builder runs. Install scripts never run (`--ignore-scripts`, also for `npm ci`). Adding a library isn't an infrastructure change; the merge request review rates new libraries medium risk. Quick iterations can't add libraries.
-
-**Screenshots and example websites.** The factory uses a headless browser (Playwright's Chromium). Install it once on the factory machine with `npx playwright install --only-shell chromium`.
-- After the checks pass, the factory can take screenshots of the affected pages at desktop and mobile width, straight from the build (offline: every outside request is blocked). The builder looks at them and fixes clear visual defects (one round), and the screenshots go into the merge request. This always happens for a new site. For changes it happens only for large visual changes (the plan decides: new pages, redesigned sections, layout or token overhauls, new animations) or when someone asks; small changes and quick iterations skip it. Without the browser, runs continue without screenshots. `FACTORY_VISUAL_CHECK=false` turns this off.
-- Cost: the builder and the chat use prompt caching, so each agent step re-reads the earlier conversation (instructions, design renders, files) at about a tenth of the input price. A new site's builder gets at most 20 design renders, only those of the pages being built. Images an agent opens that are over 2000px a side or 3.5 MB come back as a size note instead of pixels (Claude rejects them once a conversation has more than 20 images). The builder stops when a run's estimated spending reaches `FACTORY_MAX_BUILD_COST`; nothing is pushed then. Agents may use `.tmp/` in a work copy as scratch space; it's never committed.
-- When someone points to another website as an example ("animations like example.com"), the Site Manager opens it with `view_reference_site` and describes its look and motion: screenshots after loading and while scrolling, plus the animation libraries it uses. The browser's traffic goes through a proxy that only connects to public addresses, so a page can't reach this machine or the office network. WebSockets, service workers and downloads are off, and each visit is limited to 90 seconds and 60 MB. The description goes into the requirements; the factory builds something similar, never a copy.
-
-**Feedback review for admins.** With `FACTORY_ADMIN_TOKEN` set, `http://localhost:4111/factory-admin/feedback` (this machine only) lists the thumbs up/down people gave replies. Filter by positive or negative and by status (needs review, reviewed, not applicable), read the whole conversation around each rated reply (with tool calls and the model that wrote it), and mark each one with a note. Keys: `j`/`k` to move, `r` reviewed, `n` not applicable, `u` needs review. Statuses and notes are stored in `feedback-triage.json` next to the key store; "reviewed" and "not applicable" also mark the feedback reviewed in Studio.
-
-Sign-in is required by default: startup fails if any of the settings above are missing. To run locally without sign-in (single-user mode), set `DISABLE_AUTH=true` in `.env`. Then both servers stay on `localhost`. The chat app is at `http://localhost:4000` and Studio at `http://localhost:4111`, with no sign-in, and the keys come from `ANTHROPIC_API_KEY` and `FIGMA_TOKEN` in `.env`.
-
-### Checks
-
-```shell
-npm test            # factory unit tests (vitest)
-npm run typecheck   # TypeScript (factory and chat app)
-```
-
-Use the Node version in `.node-version`. In `templates/astro-site/`, `npm run check`, `npm run build` and `npm run synth` check the site template.
-
-## Workspace safety
-
-The local filesystem tools stay inside the `workspace/` directory, which resolves relative to the server's working directory (`src/mastra/public/workspace/` during `mastra dev`). Shell commands start in that directory, but `LocalSandbox` does not provide operating-system isolation by default. Review command approvals carefully, and do not expose this template through an unauthenticated public server.
-
-## Storage
-
-The default `file:./mastra.db` database stores agent memory, tasks, and schedules locally. To use Turso, set `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` in `.env`.
-
-Recurring schedules continue to use model tokens until you pause them. Ask the agent to pause a schedule with the ID returned by `start_schedule`.
-
-## Making it yours
-
-- Edit `src/mastra/agents/agent.ts` to change the model, instructions, memory, workspace, or approval policy.
-- Edit `src/mastra/tools/` to customize scheduling.
-- Edit `src/mastra/index.ts` to change storage and observability.
-- Add files or reusable skills under `src/mastra/public/workspace/` for the agent to use during `mastra dev`.
-
-## Learn more
-
-To learn more about Mastra, visit our [documentation](https://mastra.ai/docs/). If you're new to AI agents, check out our [YouTube videos](https://youtube.com/@mastra-ai). You can also join our [Discord](https://discord.gg/mastra-ai) community to get help and share your projects.
-
-## Deploy to the Mastra platform
-
-The [Mastra platform](https://projects.mastra.ai) provides two products for deploying and managing AI applications built with the Mastra framework. Learn more in the [Mastra platform documentation](https://mastra.ai/docs/mastra-platform/overview).
+The project started from Mastra's starter template. Its general-purpose `agent` (with workspace, web search and schedules) and the Ollama `localAgent` are still registered and available in Studio, but they're not part of the factory.
