@@ -1,0 +1,27 @@
+---
+import site from '../data/site.json';
+
+const currentPath = Astro.url.pathname.replace(/\/$/, '') || '/';
+const isCurrent = (href: string) => (href.replace(/\/$/, '') || '/') === currentPath;
+---
+
+<header class="border-b border-border">
+  <nav class="mx-auto flex max-w-5xl items-center justify-between gap-6 px-6 py-4" aria-label="Main">
+    <a href="/" class="font-heading text-lg font-semibold">{site.name}</a>
+    <ul class="flex flex-wrap gap-4 text-sm">
+      {
+        site.nav.map((item) => (
+          <li>
+            <a
+              href={item.href}
+              class="text-muted-foreground hover:text-foreground aria-[current=page]:text-foreground aria-[current=page]:font-medium"
+              aria-current={isCurrent(item.href) ? 'page' : undefined}
+            >
+              {item.label}
+            </a>
+          </li>
+        ))
+      }
+    </ul>
+  </nav>
+</header>

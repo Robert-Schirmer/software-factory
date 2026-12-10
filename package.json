@@ -1,0 +1,50 @@
+{
+  "name": "software-factory",
+  "version": "1.0.0",
+  "description": "A general-purpose Mastra agent with a local workspace, shell tools, memory, task tracking, web access, and recurring schedules.",
+  "main": "index.js",
+  "private": true,
+  "scripts": {
+    "dev": "npm run build:ui && concurrently -k -n ui,factory -c gray,blue \"vite build --config ui/vite.config.ts --watch --logLevel warn\" \"mastra dev\"",
+    "build": "npm run build:ui && mastra build --studio",
+    "start": "MASTRA_STUDIO_PATH=\"$PWD/.mastra/output/studio\" mastra start",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit -p . && tsc --noEmit -p ui",
+    "build:ui": "vite build --config ui/vite.config.ts"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.11",
+    "@mastra/core": "1.88.0",
+    "@mastra/duckdb": "1.19.4",
+    "@mastra/libsql": "1.34.0",
+    "@mastra/memory": "1.43.0",
+    "@mastra/observability": "1.25.0",
+    "hono": "^4.13.23",
+    "playwright": "1.65.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@mastra/client-js": "^1.64.0",
+    "@types/node": "latest",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "concurrently": "^10.0.7",
+    "mastra": "1.42.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
+    "typescript": "^6.0.3",
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,36 @@
+/*
+ * Colours shared by every factory page: the chat app and the sign-in and
+ * settings pages. Light by default; dark when chosen with the theme switch,
+ * or when set to System and the computer is in dark mode (see theme.js).
+ */
+:root {
+  --bg: #f5f7fa; --panel: #ffffff; --ink: #1f2933; --muted: #616e7c; --line: #e4e7eb;
+  --accent: #3e4c59; --accent-ink: #ffffff; --user: #e8eef5; --danger: #9b1c1c;
+  --link: #2563eb; --field: #cbd2d9; --notice: #fff4e5; --error-bg: #ffe3e3; --ok-bg: #e3f6e8; --ok: #1f6f43;
+  --shadow: rgba(0, 0, 0, 0.15);
+  color-scheme: light;
+  font: 15px/1.55 system-ui, -apple-system, 'Segoe UI', sans-serif; color: var(--ink); background: var(--bg);
+}
+:root[data-theme='dark'] {
+  --bg: #111418; --panel: #1a1f25; --ink: #e4e7eb; --muted: #9aa5b1; --line: #2c333c;
+  --accent: #c7d0da; --accent-ink: #111418; --user: #243041; --danger: #ff8a80;
+  --link: #7cb4ff; --field: #3a434e; --notice: #3a2e14; --error-bg: #3a1c1a; --ok-bg: #16301f; --ok: #6fd39b;
+  --shadow: rgba(0, 0, 0, 0.5);
+  color-scheme: dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --bg: #111418; --panel: #1a1f25; --ink: #e4e7eb; --muted: #9aa5b1; --line: #2c333c;
+    --accent: #c7d0da; --accent-ink: #111418; --user: #243041; --danger: #ff8a80;
+    --link: #7cb4ff; --field: #3a434e; --notice: #3a2e14; --error-bg: #3a1c1a; --ok-bg: #16301f; --ok: #6fd39b;
+    --shadow: rgba(0, 0, 0, 0.5);
+    color-scheme: dark;
+  }
+}
+body { background: var(--bg); color: var(--ink); }
+a { color: var(--link); }
+button, select, textarea, input { color: inherit; }
+
+/* The theme switch (in the chat app's header and on the factory's pages) */
+.theme-toggle { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: var(--bg); border-radius: 8px; padding: 3px 9px; font: inherit; font-size: 13px; color: var(--muted); cursor: pointer; }
+.theme-toggle:hover { color: var(--ink); }

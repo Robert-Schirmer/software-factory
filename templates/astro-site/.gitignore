@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.astro/
+cdk.out/
+cdk-outputs.json
+deploy.env
+# Generated from src/styles/tokens.json by scripts/tokens.mjs
+src/styles/tokens.css
+.env
+.DS_Store

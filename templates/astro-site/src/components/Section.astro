@@ -1,0 +1,18 @@
+---
+interface Props {
+  /** Optional heading for the section. */
+  title?: string;
+  /** Use the muted background, to alternate sections. */
+  muted?: boolean;
+  id?: string;
+}
+
+const { title, muted = false, id } = Astro.props;
+---
+
+<section id={id} class:list={['px-6 py-16', muted && 'bg-muted']}>
+  <div class="mx-auto max-w-5xl">
+    {title && <h2 class="mb-8 text-3xl font-semibold tracking-tight">{title}</h2>}
+    <slot />
+  </div>
+</section>

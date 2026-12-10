@@ -1,0 +1,72 @@
+# Site pipeline.
+#   Branches and merge requests: no pipeline on push, to keep CI use down.
+#         Checks (no AWS credentials, no deploy) run only when asked: when the
+#         Software Factory reviews the merge request (ask the Site Manager for a
+#         review), or with Build > Pipelines > Run pipeline on the branch.
+#   main: one deploy job: `astro check`, then deploy (a failed check stops
+#         it before anything goes live). Runs on every merge, and on
+#         Build > Pipelines > Run pipeline (manual deploy, no merge needed).
+#   Roll back: Operate > Environments > production > Re-deploy an earlier deployment.
+#
+# Required CI/CD variables (Settings > CI/CD > Variables, on the project or group),
+# marked Protected and Masked:
+#   AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_DEFAULT_REGION
+# The AWS account/region must have been bootstrapped once with `cdk bootstrap`.
+
+workflow:
+  rules:
+    # Every push to main (merges) deploys.
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+    # Other branches only when asked: the factory's review (API) or Run pipeline (web).
+    - if: $CI_COMMIT_BRANCH && ($CI_PIPELINE_SOURCE == "api" || $CI_PIPELINE_SOURCE == "web")
+
+default:
+  image: node:24
+  # Each job (check, deploy) is stopped after 10 minutes.
+  timeout: 10 minutes
+  cache:
+    key:
+      files: [package-lock.json]
+    paths: [.npm/]
+
+variables:
+  npm_config_cache: $CI_PROJECT_DIR/.npm
+  npm_config_audit: 'false'
+  npm_config_fund: 'false'
+
+stages: [check, deploy]
+
+# Branches only (factory reviews and Run pipeline); main checks inside deploy.
+check:
+  stage: check
+  rules:
+    - if: $CI_COMMIT_BRANCH != $CI_DEFAULT_BRANCH
+  script:
+    - npm ci
+    - npm run check
+    - npm run build
+    # The site's tests, once it has any (a "test" script in package.json).
+    - npm run test --if-present
+    # Catches infrastructure errors before merge, without AWS credentials.
+    - npm run synth
+
+deploy:
+  stage: deploy
+  rules:
+    # Never from pipelines the factory starts through the API: it reviews, it doesn't deploy.
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_PIPELINE_SOURCE != "api"
+  # One deploy at a time; quick successive merges deploy in order.
+  resource_group: production
+  environment:
+    name: production
+    url: $SITE_URL
+  script:
+    - test -n "$AWS_ACCESS_KEY_ID" || (echo "AWS CI/CD variables are not set (see top of .gitlab-ci.yml)" && exit 1)
+    - npm ci
+    # astro check first: a failure stops the deploy and the live site stays as it was.
+    # (deploy.sh builds and `cdk deploy` synthesizes, so those are covered too.)
+    - npm run check
+    - ./scripts/deploy.sh "$CI_COMMIT_SHA"
+  artifacts:
+    reports:
+      dotenv: deploy.env

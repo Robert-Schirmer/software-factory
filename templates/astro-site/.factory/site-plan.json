@@ -1,0 +1,9 @@
+{
+  "pages": [
+    { "route": "/", "file": "src/pages/index.astro", "title": "Home", "sections": ["hero", "features", "call-to-action"] }
+  ],
+  "components": [
+    { "name": "Header", "file": "src/components/Header.astro" },
+    { "name": "Footer", "file": "src/components/Footer.astro" }
+  ]
+}

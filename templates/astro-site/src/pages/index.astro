@@ -1,0 +1,38 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import Section from '../components/Section.astro';
+import Button from '../components/Button.astro';
+import site from '../data/site.json';
+
+// Placeholder content. The factory replaces it when it builds the site.
+const features = [
+  { title: 'First feature', text: 'A sentence or two about why this matters to visitors.' },
+  { title: 'Second feature', text: 'A sentence or two about why this matters to visitors.' },
+  { title: 'Third feature', text: 'A sentence or two about why this matters to visitors.' },
+];
+---
+
+<BaseLayout>
+  <Section>
+    <div class="max-w-2xl py-8">
+      <h1 class="text-4xl font-bold tracking-tight sm:text-5xl">{site.name}</h1>
+      <p class="mt-6 text-lg text-muted-foreground">{site.description}</p>
+      <div class="mt-8 flex flex-wrap gap-3">
+        <Button href="#features">Learn more</Button>
+      </div>
+    </div>
+  </Section>
+
+  <Section id="features" title="What we offer" muted>
+    <ul class="grid gap-6 sm:grid-cols-3">
+      {
+        features.map((feature) => (
+          <li class="rounded-lg border border-border bg-background p-6">
+            <h3 class="text-lg font-semibold">{feature.title}</h3>
+            <p class="mt-2 text-muted-foreground">{feature.text}</p>
+          </li>
+        ))
+      }
+    </ul>
+  </Section>
+</BaseLayout>

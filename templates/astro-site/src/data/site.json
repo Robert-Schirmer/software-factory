@@ -1,0 +1,6 @@
+{
+  "name": "Example Site",
+  "description": "A short description of the site, used for search engines and link previews.",
+  "nav": [{ "label": "Home", "href": "/" }],
+  "footer": "© Example Site"
+}
