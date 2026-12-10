@@ -59,6 +59,19 @@ export type GitLabMergeRequestDiff = {
   generated_file?: boolean | null;
 };
 
+export type GitLabNote = {
+  id: number;
+  body: string;
+  author: { username: string; name: string };
+  created_at: string;
+  /** GitLab's own activity notes ("added 1 commit", "approved this merge request"). */
+  system: boolean;
+  type?: string | null;
+  resolvable?: boolean;
+  resolved?: boolean;
+  position?: { new_path?: string | null; old_path?: string | null; new_line?: number | null } | null;
+};
+
 export type GitLabCommit = { id: string; short_id: string; title: string; author_name: string; created_at: string; web_url: string };
 
 export type GitLabPipeline = { id: number; status: string; ref: string; sha: string; web_url: string; created_at: string; updated_at: string; source?: string };
@@ -222,6 +235,22 @@ export function createGitLabClient(config: GitLabConfig, fetchImpl: FetchLike = 
     async commentOnMergeRequest(projectId: number, iid: number, body: string): Promise<number> {
       const note = await post<{ id: number }>(`${project(projectId)}/merge_requests/${iid}/notes`, { body });
       return note.id;
+    },
+
+    /** Comments on a merge request, oldest first (up to `max`, the newest kept). Includes GitLab's system notes. */
+    async mergeRequestNotes(projectId: number, iid: number, max = 200): Promise<GitLabNote[]> {
+      const notes: GitLabNote[] = [];
+      for (let page = 1; page <= 10; page++) {
+        const batch = await get<GitLabNote[]>(`${project(projectId)}/merge_requests/${iid}/notes?sort=asc&order_by=created_at&per_page=100&page=${page}`);
+        notes.push(...batch);
+        if (batch.length < 100) break;
+      }
+      return notes.slice(-max);
+    },
+
+    /** The GitLab account the factory's token belongs to. */
+    currentUser(): Promise<{ username: string; name: string }> {
+      return get<{ username: string; name: string }>('/user');
     },
 
     /** The most recent open merge request from a factory branch, if any. */

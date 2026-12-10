@@ -108,6 +108,7 @@ const ACTIVITY: Record<string, string> = {
   list_sites: 'Looking up sites',
   check_site_project: 'Checking the GitLab project',
   get_site_status: 'Checking the site status',
+  read_merge_request_comments: 'Reading the merge request comments',
   plan_site_change: 'Planning the change',
   inspect_figma_design: 'Reading the Figma design',
   view_reference_site: 'Looking at the example website. This takes up to a minute',
