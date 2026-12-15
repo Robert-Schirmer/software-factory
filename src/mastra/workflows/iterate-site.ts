@@ -7,8 +7,12 @@ import { changedPaths } from '../factory/git';
 import { requireAnthropicKey } from '../factory/models';
 import { routesForChangedFiles } from '../factory/screenshots';
 import { figmaClientFor, parseFigmaUrl } from '../integrations/figma';
+import { checkoutRemoteBranch } from '../factory/git';
+import { signedInUser } from '../factory/user-keys';
 import {
   checkoutWorkBranch,
+  developerMergeRequest,
+  pushToDeveloperMergeRequest,
   checksLine,
   commitWork,
   openWorkCopy,
@@ -29,6 +33,13 @@ import {
  * the user's feedback directly (no planner, no approval round), the fast checks
  * run, and the result is pushed to the same MR. The full plan-and-approve flow
  * (update-site) is for starting a change when no factory MR is open.
+ *
+ * When the user explicitly asks, it can instead add a commit to a developer's
+ * merge request (mergeRequest): only an open one in the site's own project,
+ * from an unprotected branch. The push is never forced (refused if the
+ * developer pushed meanwhile), and the factory explains its commit in a
+ * comment instead of editing their description. Infrastructure files and
+ * libraries stay out of it, as in every quick iteration.
  */
 
 const InputSchema = z.object({
@@ -38,6 +49,12 @@ const InputSchema = z.object({
     .boolean()
     .optional()
     .describe('True only if the user asked to check how it looks, or the feedback is a large visual change (reworking a whole section or page). Never for small tweaks.'),
+  mergeRequest: z
+    .string()
+    .optional()
+    .describe(
+      "Only when the user explicitly asked to change a developer's (non-factory) merge request: its link or number. Leave out to iterate on the site's open factory merge request.",
+    ),
 });
 
 const OutputSchema = z.object({
@@ -48,7 +65,14 @@ const OutputSchema = z.object({
   notes: z.array(z.string()),
 });
 
-const OpenMrSchema = z.object({ iid: z.number(), url: z.string(), title: z.string(), branch: z.string() });
+const OpenMrSchema = z.object({
+  iid: z.number(),
+  url: z.string(),
+  title: z.string(),
+  branch: z.string(),
+  /** Set for a developer's merge request: whose it is, and the commit the factory started from. */
+  developer: z.object({ author: z.string(), sha: z.string() }).nullable(),
+});
 const ContextSchema = InputSchema.extend({ siteDir: z.string(), openMr: OpenMrSchema, notes: z.array(z.string()) });
 const AppliedSchema = ContextSchema.extend({ summary: z.string() });
 const VerifiedSchema = AppliedSchema.extend({ checks: z.string() });
@@ -71,11 +95,20 @@ const prepare = createStep({
   execute: async ({ inputData, requestContext }) => {
     requireAnthropicKey(requestContext);
     const work = await prepareWorkCopy(inputData.projectPath, { forNewSite: false });
+    const developer = inputData.mergeRequest ? await developerMergeRequest(work.gitlab, work.project, inputData.mergeRequest) : null;
+    if (developer) {
+      const head = await checkoutRemoteBranch(work.siteDir, developer.branch);
+      if (head !== developer.sha) {
+        throw new Error(`${developer.branch} changed while the factory was getting ready (someone pushed). Ask again to work on the latest commit.`);
+      }
+      const { author, sha, ...mr } = developer;
+      return { ...inputData, siteDir: work.siteDir, openMr: { ...mr, developer: { author, sha } }, notes: [] };
+    }
     if (!work.openMr) {
       throw new Error('This site has no open factory merge request to iterate on. Plan the change with plan_site_change and update-site instead.');
     }
     await checkoutWorkBranch(work, 'update');
-    return { ...inputData, siteDir: work.siteDir, openMr: work.openMr, notes: [] };
+    return { ...inputData, siteDir: work.siteDir, openMr: { ...work.openMr, developer: null }, notes: [] };
   },
 });
 
@@ -159,16 +192,40 @@ const push = createStep({
   description: 'Commit, push to the merge request and add a one-line update to its description',
   inputSchema: LookedSchema,
   outputSchema: OutputSchema,
-  execute: async ({ inputData }) => {
+  execute: async ({ inputData, requestContext }) => {
     const files = await changedPaths(inputData.siteDir);
     if (files.length === 0) throw new Error('The feedback produced no file changes, so nothing was pushed.');
-    await commitWork(inputData.siteDir, inputData.summary, `Feedback: ${inputData.feedback}`);
+    const commit = await commitWork(inputData.siteDir, inputData.summary, `Feedback: ${inputData.feedback}`);
     const work = await openWorkCopy(inputData.projectPath, inputData.siteDir);
     const screenshots = await screenshotsMarkdown(work, inputData.visual);
     const notes = screenshots.note && !inputData.notes.includes(screenshots.note) ? [...inputData.notes, screenshots.note] : inputData.notes;
-    const updated = await updateMergeRequest(work, inputData.openMr, {
-      section: `${inputData.summary}\n\n**Files:** ${files.map(file => `\`${file}\``).join(', ')}\n**Checks:** ${inputData.checks}${screenshots.markdown ? `\n\n${screenshots.markdown}` : ''}`,
-    });
+    const details = `**Files:** ${files.map(file => `\`${file}\``).join(', ')}\n**Checks:** ${inputData.checks}${screenshots.markdown ? `\n\n${screenshots.markdown}` : ''}`;
+
+    const { developer, ...openMr } = inputData.openMr;
+    if (developer) {
+      const requestedBy = signedInUser(requestContext)?.name;
+      const pushed = await pushToDeveloperMergeRequest(
+        work,
+        { ...openMr, ...developer },
+        [
+          '### 🏭 Change from the Software Factory',
+          '',
+          `${requestedBy ? `${requestedBy} asked` : 'Someone asked'} the factory, in its chat, for this change: ${inputData.summary}`,
+          '',
+          `**Commit:** ${commit ? commit.slice(0, 8) : '(none)'} on top of ${developer.sha.slice(0, 8)}`,
+          details,
+        ].join('\n'),
+      );
+      return {
+        mergeRequestUrl: pushed.url,
+        summary: inputData.summary,
+        filesChanged: files,
+        checks: inputData.checks,
+        notes: [...notes, `Pushed to ${developer.author}'s branch ${openMr.branch}. A comment on the merge request explains the change.`],
+      };
+    }
+
+    const updated = await updateMergeRequest(work, openMr, { section: `${inputData.summary}\n\n${details}` });
     return {
       mergeRequestUrl: updated.url,
       summary: inputData.summary,
@@ -182,7 +239,7 @@ const push = createStep({
 export const iterateSiteWorkflow = createWorkflow({
   id: 'iterate-site',
   description:
-    "Quick iteration: apply the user's feedback directly to the site's open factory merge request and push a commit. No plan or approval round. Only when the site has an open factory MR.",
+    "Quick iteration: apply the user's feedback directly to the site's open factory merge request and push a commit. No plan or approval round. Only when the site has an open factory MR, or, with mergeRequest, on a developer's open merge request the user explicitly asked to change.",
   inputSchema: InputSchema,
   outputSchema: OutputSchema,
 })

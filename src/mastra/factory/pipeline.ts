@@ -6,7 +6,8 @@ import { RequestContext } from '@mastra/core/request-context';
 import { z } from 'zod';
 import { SITE_DIR_KEY } from '../agents/site-builder';
 import { loadConfig, requireGitLab } from '../config';
-import { FACTORY_BRANCH_PREFIX, FACTORY_MR_LABEL, type GitLabClient, type GitLabProject, createGitLabClient } from '../integrations/gitlab';
+import { FACTORY_BRANCH_PREFIX, FACTORY_MR_LABEL, type GitLabClient, type GitLabProject, createGitLabClient, parseMergeRequestRef } from '../integrations/gitlab';
+import { SITE_FILES } from './site-files';
 import { isProtectedPath } from '../schemas';
 import { type CheckResult, addDependencies, formatFailures, installDependencies, runSiteChecks } from './checks';
 import {
@@ -19,6 +20,7 @@ import {
   createBranch,
   isAncestor,
   push,
+  pushFastForward,
   restorePaths,
   syncMain,
 } from './git';
@@ -373,6 +375,65 @@ export async function updateMergeRequest(work: WorkCopy, mr: OpenMergeRequest, u
     description: `${description.trimEnd()}\n\n---\n\n## Update ${round}: ${update.section.trimStart()}`,
   });
   return { url: mr.url, iid: mr.iid, round };
+}
+
+/** A developer's (non-factory) merge request the user asked the factory to change. */
+export type DeveloperMergeRequest = OpenMergeRequest & { author: string; sha: string };
+
+/**
+ * Checks that the factory may add commits to a merge request it didn't open:
+ * open, in this project (not from a fork), into the default branch, from an
+ * unprotected branch other than the default one, on a factory site. Returns
+ * null for a factory merge request (the usual iteration applies).
+ */
+export async function developerMergeRequest(
+  gitlab: Pick<GitLabClient, 'getMergeRequest' | 'getProtectedBranch' | 'getFile'>,
+  project: Pick<GitLabProject, 'id' | 'path_with_namespace' | 'default_branch'>,
+  reference: string,
+): Promise<DeveloperMergeRequest | null> {
+  const ref = parseMergeRequestRef(reference);
+  if (!ref) throw new Error(`"${reference}" isn't a merge request link or number.`);
+  if (ref.projectPath && ref.projectPath.toLowerCase() !== project.path_with_namespace.toLowerCase()) {
+    throw new Error(`That merge request is in ${ref.projectPath}, not ${project.path_with_namespace}. Pass the site's own project.`);
+  }
+  const mr = await gitlab.getMergeRequest(project.id, ref.iid).catch(() => null);
+  if (!mr) throw new Error(`Merge request !${ref.iid} wasn't found in ${project.path_with_namespace}.`);
+  if (mr.state !== 'opened') throw new Error(`Merge request !${ref.iid} is ${mr.state}; only open merge requests can be changed.`);
+  if (mr.source_branch.startsWith(FACTORY_BRANCH_PREFIX)) return null;
+
+  const main = project.default_branch ?? 'main';
+  const refuse = (why: string) => new Error(`The factory can't add commits to !${mr.iid} ("${mr.title}"): ${why}`);
+  if (mr.source_project_id !== undefined && mr.target_project_id !== undefined && mr.source_project_id !== mr.target_project_id) {
+    throw refuse("it comes from a fork, which the factory can't push to. The author can make the change, or the factory can open its own merge request.");
+  }
+  if (mr.target_branch !== main) throw refuse(`it goes into ${mr.target_branch}, not ${main}.`);
+  if (mr.source_branch === main) throw refuse(`its source branch is ${main}.`);
+  if (await gitlab.getProtectedBranch(project.id, mr.source_branch)) throw refuse(`its branch ${mr.source_branch} is protected.`);
+  if (!mr.sha) throw refuse('it has no commits yet.');
+  if ((await gitlab.getFile(project.id, SITE_FILES.state, mr.source_branch)) === null) {
+    throw refuse(`its branch isn't a factory site (no ${SITE_FILES.state}).`);
+  }
+  return { iid: mr.iid, url: mr.web_url, title: mr.title, branch: mr.source_branch, author: mr.author.name, sha: mr.sha };
+}
+
+/**
+ * Pushes the factory's commit to a developer's merge request branch (never
+ * forced: refused if they pushed meanwhile) and explains it in a comment
+ * instead of editing their description.
+ */
+export async function pushToDeveloperMergeRequest(work: WorkCopy, mr: DeveloperMergeRequest, comment: string): Promise<{ url: string }> {
+  try {
+    await pushFastForward(work.siteDir, mr.branch, { token: work.token });
+  } catch (error) {
+    if (/rejected|non-fast-forward|fetch first|stale info/i.test((error as Error).message)) {
+      throw new Error(
+        `Nothing was pushed: someone pushed to ${mr.branch} while the factory was working. Ask again to apply the change on top of the latest commit.`,
+      );
+    }
+    throw error;
+  }
+  await work.gitlab.commentOnMergeRequest(work.project.id, mr.iid, comment);
+  return { url: mr.url };
 }
 
 /** One line, e.g. "✅ type check, build, infrastructure synth". */

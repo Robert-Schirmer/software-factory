@@ -4,7 +4,17 @@ import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { BlueprintOutputSchema, type BlueprintOutput, formatChangePlan, routeToFile, toBlueprint, toChangePlan } from './blueprint';
 import { changedPaths, checkoutRemoteBranch, commitAll, commitsBetween, createBranch, git, push, restorePaths, syncMain } from './git';
-import { FACTORY_SUBJECT_PREFIX, type WorkCopy, isFactoryCommit, outsideChanges, revertUnapprovedProtectedChanges, updateMergeRequest } from './pipeline';
+import {
+  FACTORY_SUBJECT_PREFIX,
+  type WorkCopy,
+  developerMergeRequest,
+  isFactoryCommit,
+  outsideChanges,
+  pushToDeveloperMergeRequest,
+  revertUnapprovedProtectedChanges,
+  updateMergeRequest,
+} from './pipeline';
+import type { GitLabMergeRequest } from '../integrations/gitlab';
 import { createGitLabClient } from '../integrations/gitlab';
 import { extractSummary } from '../workflows/iterate-site';
 import { dependenciesUpToDate } from './checks';
@@ -378,6 +388,97 @@ describe('iterating on an open merge request', () => {
     expect(description).toBe(
       'Add an FAQ page\n\n- A new FAQ page\n\n---\n\n## Update 1: Shorter answers\n\n- Answers fit on one line\n\n---\n\n## Update 2: Darker blue',
     );
+  });
+});
+
+describe("a developer's merge request", () => {
+  const project = { id: 1, path_with_namespace: 'group/site', default_branch: 'main' };
+  const bellaMr = {
+    iid: 5,
+    title: 'Fix nav',
+    web_url: 'https://gitlab.com/group/site/-/merge_requests/5',
+    state: 'opened',
+    source_branch: 'updates-responsive',
+    target_branch: 'main',
+    source_project_id: 1,
+    target_project_id: 1,
+    sha: 'abc12345',
+    author: { username: 'bella', name: 'Bella' },
+  } as GitLabMergeRequest;
+  const fake = (mr: Partial<GitLabMergeRequest> | null, options: { protectedBranch?: boolean; siteFile?: boolean } = {}) => ({
+    getMergeRequest: async () => {
+      if (!mr) throw new Error('404');
+      return { ...bellaMr, ...mr } as GitLabMergeRequest;
+    },
+    getProtectedBranch: async () => (options.protectedBranch ? ({ name: 'x', push_access_levels: [], merge_access_levels: [] }) : null),
+    getFile: async () => (options.siteFile === false ? null : '{}'),
+  });
+
+  it('accepts an open merge request from an unprotected branch of the same site', async () => {
+    expect(await developerMergeRequest(fake({}), project, 'https://gitlab.com/group/site/-/merge_requests/5')).toEqual({
+      iid: 5,
+      url: bellaMr.web_url,
+      title: 'Fix nav',
+      branch: 'updates-responsive',
+      author: 'Bella',
+      sha: 'abc12345',
+    });
+    expect(await developerMergeRequest(fake({ source_branch: 'factory/update-1' }), project, '!5')).toBeNull();
+  });
+
+  it('refuses forks, protected or wrong branches, other projects, closed merge requests and non-sites', async () => {
+    await expect(developerMergeRequest(fake({}), project, 'https://gitlab.com/group/other/-/merge_requests/5')).rejects.toThrow(/in group\/other/);
+    await expect(developerMergeRequest(fake(null), project, '!5')).rejects.toThrow(/wasn't found/);
+    await expect(developerMergeRequest(fake({ state: 'merged' }), project, '!5')).rejects.toThrow(/is merged/);
+    await expect(developerMergeRequest(fake({ source_project_id: 2 }), project, '!5')).rejects.toThrow(/fork/);
+    await expect(developerMergeRequest(fake({ target_branch: 'staging' }), project, '!5')).rejects.toThrow(/goes into staging/);
+    await expect(developerMergeRequest(fake({ source_branch: 'main' }), project, '!5')).rejects.toThrow(/source branch is main/);
+    await expect(developerMergeRequest(fake({}, { protectedBranch: true }), project, '!5')).rejects.toThrow(/is protected/);
+    await expect(developerMergeRequest(fake({}, { siteFile: false }), project, '!5')).rejects.toThrow(/isn't a factory site/);
+    await expect(developerMergeRequest(fake({}), project, 'that one')).rejects.toThrow(/isn't a merge request/);
+  });
+
+  it('pushes without force, comments instead of editing the description, and stops if the developer pushed meanwhile', async () => {
+    const remote = await createRemote('developer-mr');
+    const bella = join(root, 'developer-mr-bella');
+    await syncMain(bella, remote, null);
+    await createBranch(bella, 'updates-responsive');
+    writeFileSync(join(bella, 'nav.txt'), 'v1');
+    await git(bella, ['-c', 'user.name=Bella', '-c', 'user.email=b@example.com', 'add', '.']);
+    await git(bella, ['-c', 'user.name=Bella', '-c', 'user.email=b@example.com', 'commit', '--quiet', '-m', 'Fix nav']);
+    await git(bella, ['push', '--quiet', 'origin', 'updates-responsive']);
+
+    const factory = join(root, 'developer-mr-factory');
+    await syncMain(factory, remote, null);
+    await checkoutRemoteBranch(factory, 'updates-responsive');
+    writeFileSync(join(factory, 'nav.txt'), 'v2');
+    const sha = await commitAll(factory, `${FACTORY_SUBJECT_PREFIX}Fix mobile nav`);
+
+    const requests: { method: string; url: string }[] = [];
+    const fetchImpl = async (url: string, init?: RequestInit) => {
+      requests.push({ method: init?.method ?? 'GET', url });
+      return Response.json({ id: 1 });
+    };
+    const gitlab = createGitLabClient({ url: 'https://gitlab.com', token: 't', groupId: '1' }, fetchImpl);
+    const work = { gitlab, token: '', project: { id: 1 }, siteDir: factory, baseSha: '', openMr: null } as unknown as WorkCopy;
+    const mr = { iid: 5, url: bellaMr.web_url, title: 'Fix nav', branch: 'updates-responsive', author: 'Bella', sha: 'x' };
+
+    await pushToDeveloperMergeRequest(work, mr, 'Change from the factory');
+    expect(await git(remote, ['rev-parse', 'updates-responsive'])).toBe(sha);
+    expect(requests).toEqual([{ method: 'POST', url: 'https://gitlab.com/api/v4/projects/1/merge_requests/5/notes' }]);
+
+    // Bella pushes again (without pulling the factory's commit); the factory's next push must not overwrite hers.
+    writeFileSync(join(bella, 'faq.txt'), 'new');
+    await git(bella, ['add', '.']);
+    await git(bella, ['-c', 'user.name=Bella', '-c', 'user.email=b@example.com', 'commit', '--quiet', '-m', 'FAQ']);
+    await git(bella, ['push', '--quiet', '--force', 'origin', 'updates-responsive']);
+    const hers = await git(remote, ['rev-parse', 'updates-responsive']);
+
+    writeFileSync(join(factory, 'nav.txt'), 'v3');
+    await commitAll(factory, `${FACTORY_SUBJECT_PREFIX}Again`);
+    await expect(pushToDeveloperMergeRequest(work, mr, 'again')).rejects.toThrow(/Nothing was pushed: someone pushed/);
+    expect(await git(remote, ['rev-parse', 'updates-responsive'])).toBe(hers);
+    expect(requests).toHaveLength(1);
   });
 });
 

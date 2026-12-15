@@ -20,6 +20,7 @@ You describe the site you want to the **Site Manager** in a chat app, or point i
 - **Merge request reviews:** ask for a review of any merge request the factory can access. It runs the project's CI and rates the risk low, medium or high, adding a security review for high-risk changes or on request. The result is posted as one comment on the merge request.
 - **Status:** ask what's live, whether the last deploy passed, what merge requests are open, and who can merge.
 - **Developers can change sites directly** with their own merge requests. The factory keeps those changes.
+- **Quick fixes on a developer's merge request**, only when someone asks in the chat. The factory adds a commit to that merge request's branch and posts a comment explaining it.
 
 ### Agents and workflows
 

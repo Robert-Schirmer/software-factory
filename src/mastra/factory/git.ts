@@ -126,6 +126,15 @@ export async function push(dir: string, branch: string, auth: GitAuth): Promise<
   await git(dir, ['push', '--quiet', '--force-with-lease', 'origin', `${branch}:${branch}`], { auth, timeoutMs: 300_000 });
 }
 
+/**
+ * Pushes without any force: refused when the remote branch has commits this
+ * work copy doesn't have (someone pushed meanwhile). For branches the factory
+ * doesn't own, such as a developer's merge request branch.
+ */
+export async function pushFastForward(dir: string, branch: string, auth: GitAuth): Promise<void> {
+  await git(dir, ['push', '--quiet', 'origin', `${branch}:${branch}`], { auth, timeoutMs: 300_000 });
+}
+
 export type CommitSummary = { sha: string; author: string; date: string; subject: string };
 
 /** Commits reachable from `to` but not from `from`, newest first. */
