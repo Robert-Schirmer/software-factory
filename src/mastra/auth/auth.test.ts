@@ -7,6 +7,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { ANTHROPIC_KEYS, FIGMA_KEYS, UserKeyError, configureUserKeys, resolveUserKey } from '../factory/user-keys';
 import type { FetchLike } from '../integrations/http';
 import { loadAdminConfig, loadLoginConfig, publicUrlFor } from './config';
+import { type ProfileStore, cleanProfile } from '../factory/user-profile';
 import { completeSignIn } from './gitlab-oauth';
 import { KeyStore } from './key-store';
 import { ownerOf } from './owner';
@@ -310,6 +311,50 @@ describe('factory routes', () => {
     const page = await (await hono.request('/factory/settings?status=saved-anthropic', { headers: { cookie: cookieHeader } })).text();
     expect(page).toContain('…good');
     expect(page).not.toContain('sk-ant-good');
+  });
+
+  it('saves, shows and clears About you, only with the CSRF token and within the limit', async () => {
+    const stored = new Map<string, string>();
+    const profiles: ProfileStore = {
+      get: async userId => stored.get(userId) ?? '',
+      set: async (userId, text) => {
+        const cleaned = cleanProfile(text);
+        stored.set(userId, cleaned);
+        return cleaned;
+      },
+    };
+    const keyStore = new KeyStore(join(root, `keys-profile-${Math.random()}`, 'user-keys.json'), config.keyStoreKey);
+    const hono = new Hono();
+    for (const route of factoryRoutes(config, { fetchImpl: fakeGitLab(null).fetchImpl, keyStore, profiles })) {
+      hono.on(route.method as string, route.path, (route as unknown as { handler: never }).handler);
+    }
+    const post = (fields: Record<string, string>) =>
+      hono.request('/factory/settings', {
+        method: 'POST',
+        headers: { cookie: cookieHeader, 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ kind: 'profile', csrf: csrfToken(config, session), ...fields }).toString(),
+      });
+
+    expect((await post({ action: 'save', value: 'Hi', csrf: 'wrong' })).headers.get('location')).toBe('/factory/settings?status=expired');
+    expect(stored.get(alice.id)).toBeUndefined();
+
+    expect((await post({ action: 'save', value: "I'm the <b>planner</b>.\r\nKeep it short." })).headers.get('location')).toBe('/factory/settings?status=saved-profile');
+    expect(stored.get(alice.id)).toBe("I'm the <b>planner</b>.\nKeep it short.");
+    const page = await (await hono.request('/factory/settings', { headers: { cookie: cookieHeader } })).text();
+    expect(page).toContain('About you');
+    expect(page).toContain('I&#39;m the &lt;b&gt;planner&lt;/b&gt;.');
+    expect(page).not.toContain('<b>planner</b>');
+
+    expect((await post({ action: 'save', value: 'x'.repeat(2001) })).headers.get('location')).toBe('/factory/settings?status=long-profile');
+    expect(stored.get(alice.id)).toBe("I'm the <b>planner</b>.\nKeep it short.");
+
+    expect((await post({ action: 'remove' })).headers.get('location')).toBe('/factory/settings?status=cleared-profile');
+    expect(stored.get(alice.id)).toBe('');
+  });
+
+  it('hides About you when there is no profile store', async () => {
+    const page = await (await app(fakeGitLab(null).fetchImpl).hono.request('/factory/settings', { headers: { cookie: cookieHeader } })).text();
+    expect(page).not.toContain('About you');
   });
 });
 

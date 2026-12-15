@@ -30,6 +30,7 @@ import { conversationRoutes } from './conversations/routes';
 import { feedbackRoute } from './feedback/route';
 import { hostsFor, localGuard, localOrigins } from './gateway/local-guard';
 import { listenAddresses } from './gateway/listen-addresses';
+import { profileStore } from './factory/user-profile';
 import { findUiDir, startGateway } from './gateway/server';
 import { assertOllamaReady } from './ollama';
 import { startScheduleTool, stopScheduleTool } from './tools/schedule-tools';
@@ -67,6 +68,8 @@ startGateway({
   login,
   keyStore,
   revoked: revokedSessions,
+  // Resolved per request: the Site Manager's memory gets its storage when Mastra starts.
+  profiles: profileStore(() => siteManager.getMemory()),
   mastraUrl: `http://localhost:${apiPort}`,
   uiDir: findUiDir(),
   // Single-user mode is reached as localhost or 127.0.0.1; with sign-in only at the public URL.

@@ -6,6 +6,7 @@ import { SignInError, authorizeUrl, callbackPath, completeSignIn, newOAuthState 
 import { type KeyKind, KeyStore, keyStorePath } from './key-store';
 import { SESSION_COOKIE } from './provider';
 import type { RevokedSessions } from './revocations';
+import { MAX_PROFILE_CHARS, type ProfileStore, ProfileTooLongError } from '../factory/user-profile';
 import { type FactoryUser, readCookie, signSession, verifySessionClaims } from './session';
 
 /**
@@ -77,6 +78,10 @@ const STATUS_MESSAGES: Record<string, { text: string; ok: boolean }> = {
   unverified: { text: "The key couldn't be verified right now, so it was not saved. Try again in a moment.", ok: false },
   empty: { text: 'Paste a key before saving.', ok: false },
   expired: { text: 'Your form expired. Please try again.', ok: false },
+  'saved-profile': { text: 'Saved. The Site Manager reads it from your next message on, in every chat.', ok: true },
+  'cleared-profile': { text: 'About you cleared.', ok: true },
+  'long-profile': { text: `About you can be at most ${MAX_PROFILE_CHARS} characters, so it was not saved.`, ok: false },
+  'unsaved-profile': { text: "About you couldn't be saved right now. Try again in a moment.", ok: false },
 };
 
 type PageOptions = { user?: { name: string } | null; narrow?: boolean };
@@ -111,7 +116,8 @@ function page(title: string, body: string, options: PageOptions = {}): string {
   .status { padding: 10px 14px; border-radius: 8px; margin: 16px 0; }
   .ok { background: var(--ok-bg); color: var(--ok); } .err { background: var(--error-bg); color: var(--danger); }
   input[type=password] { width: 100%; padding: 9px 11px; border: 1px solid var(--field); border-radius: 8px; font: inherit; background: var(--bg); }
-  input[type=password]:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+  input[type=password]:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+  textarea { width: 100%; min-height: 150px; padding: 9px 11px; border: 1px solid var(--field); border-radius: 8px; font: inherit; background: var(--bg); color: inherit; resize: vertical; }
   .button, button:not(.theme-toggle) { display: inline-flex; align-items: center; gap: 8px; margin-top: 10px; padding: 8px 14px; border: 0; border-radius: 8px; background: var(--accent); color: var(--accent-ink); font: inherit; cursor: pointer; text-decoration: none; }
   button.secondary { background: none; color: var(--danger); border: 1px solid var(--line); }
   .forms { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; }
@@ -159,9 +165,21 @@ ${info ? `<form method="post" action="/factory/settings"><input type="hidden" na
 </div>`;
 }
 
+function profileCard(text: string, csrf: string): string {
+  return `<div class="card"><h2>About you</h2>
+<p class="muted">Optional. Tell the Site Manager about yourself and it will keep it in mind in every chat: your role, which sites you look after, how you like answers (short, or with technical terms explained), design tastes.</p>
+<form method="post" action="/factory/settings" autocomplete="off">
+  <input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="kind" value="profile">
+  <textarea name="value" aria-label="About you" maxlength="${MAX_PROFILE_CHARS}" placeholder="For example: I look after the gardening websites and will do design for other websites. I'm not a developer, so keep answers short and skip the code.">${escapeHtml(text)}</textarea>
+  <p class="muted small">Up to ${MAX_PROFILE_CHARS} characters.</p>
+  <div class="row"><button type="submit" name="action" value="save">Save</button>${text ? '<button class="secondary" type="submit" name="action" value="remove">Clear</button>' : ''}</div>
+</form>
+</div>`;
+}
+
 export function factoryRoutes(
   config: LoginConfig,
-  options: { fetchImpl?: FetchLike; keyStore?: KeyStore; revoked?: RevokedSessions } = {},
+  options: { fetchImpl?: FetchLike; keyStore?: KeyStore; revoked?: RevokedSessions; profiles?: ProfileStore } = {},
 ) {
   // The address this request came in on (the gateway only lets configured ones through).
   const origin = (c: Hono) => publicUrlFor(config, c.req.header('host'));
@@ -267,6 +285,8 @@ export function factoryRoutes(
         if (!session) return c.redirect('/factory/login', 302);
         const info = keyStore.info(session.user.id);
         const csrf = csrfToken(config, session.token);
+        // Null hides the card (no profile store, or it can't be read right now).
+        const profile = options.profiles ? await options.profiles.get(session.user.id).catch(() => null) : null;
         const status = STATUS_MESSAGES[c.req.query('status') ?? ''];
         const welcome = c.req.query('welcome')
           ? '<div class="status ok">Welcome! Add your Anthropic API key to start using the factory.</div>'
@@ -279,6 +299,7 @@ export function factoryRoutes(
 ${welcome}${status ? `<div class="status ${status.ok ? 'ok' : 'err'}" role="status">${escapeHtml(status.text)}</div>` : ''}
 ${keyCard('anthropic', info.anthropic, csrf)}
 ${keyCard('figma', info.figma, csrf)}
+${profile === null ? '' : profileCard(profile, csrf)}
 <div class="row"><a class="button" href="/">Back to chat</a></div>`,
             { user: session.user },
           ),
@@ -294,6 +315,17 @@ ${keyCard('figma', info.figma, csrf)}
         if (!session) return c.redirect('/factory/login', 303);
         const body = await c.req.parseBody();
         if (!validCsrf(config, session.token, body.csrf)) return c.redirect('/factory/settings?status=expired', 303);
+        if (body.kind === 'profile' && options.profiles) {
+          const text = body.action === 'remove' ? '' : typeof body.value === 'string' ? body.value : '';
+          try {
+            const saved = await options.profiles.set(session.user.id, text);
+            return c.redirect(`/factory/settings?status=${saved ? 'saved' : 'cleared'}-profile`, 303);
+          } catch (error) {
+            if (error instanceof ProfileTooLongError) return c.redirect('/factory/settings?status=long-profile', 303);
+            console.warn(`[software-factory] Saving About you failed for ${session.user.id}: ${(error as Error).message}`);
+            return c.redirect('/factory/settings?status=unsaved-profile', 303);
+          }
+        }
         const kind = body.kind === 'anthropic' || body.kind === 'figma' ? body.kind : null;
         if (!kind) return c.redirect('/factory/settings', 303);
 

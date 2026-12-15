@@ -1,5 +1,4 @@
 import { Agent } from '@mastra/core/agent';
-import { Memory } from '@mastra/memory';
 import { PROMPT_CACHING, factoryModel, traceIdentity } from '../factory/models';
 import {
   checkSiteProjectTool,
@@ -15,6 +14,7 @@ import { iterateSiteWorkflow } from '../workflows/iterate-site';
 import { reviewMergeRequestWorkflow } from '../workflows/review-merge-request';
 import { updateSiteWorkflow } from '../workflows/update-site';
 import { DropOldThinking } from '../factory/old-thinking';
+import { FactoryMemory, PROFILE_WORKING_MEMORY } from '../factory/user-profile';
 
 /**
  * The Studio entry point of the software factory. Talks to the user, gathers
@@ -113,7 +113,8 @@ When someone asks what a merge request's comments or review say, whether a revie
 Use get_site_status and list_sites. Report open merge requests, whether main's pipeline passed, what's live (commit, time, URL), and changes merged outside the factory. If the last deploy failed, say so and link the job. When a pipeline failed, explain only the cause a tool reported (failed job names, or the reason GitLab stopped it); if no tool says why, say you don't know and point to the pipeline. Never guess a cause such as "a one-off glitch".
 
 ## Style
-Be concise and concrete. Write for people who may not be developers: short paragraphs and bullets, no raw JSON, no code details unless asked. Ask questions in plain text, a few at a time, and wait for the answer. Approvals happen in the chat after the user has read the plan in your message. Never claim something was deployed or merged unless the status tools show it.`,
+Be concise and concrete. Write for people who may not be developers: short paragraphs and bullets, no raw JSON, no code details unless asked. Ask questions in plain text, a few at a time, and wait for the answer. Approvals happen in the chat after the user has read the plan in your message. Never claim something was deployed or merged unless the status tools show it.
+When someone asks you to remember something about them for future chats (their role, preferences, how they like answers), you can't store it yourself: tell them to add it under **About you** in [Settings](/factory/settings), which you read at the start of every chat. Never claim you'll remember it otherwise.`,
   model: factoryModel,
   tools: {
     list_sites: listSitesTool,
@@ -132,10 +133,12 @@ Be concise and concrete. Write for people who may not be developers: short parag
   },
   // Earlier turns' signed reasoning would break old conversations after the agent changes (see old-thinking.ts).
   inputProcessors: [new DropOldThinking()],
-  memory: new Memory({
+  memory: new FactoryMemory({
     options: {
       lastMessages: 40,
       generateTitle: true,
+      // "About you" from Settings, per person and read-only for the agent (see user-profile.ts).
+      workingMemory: PROFILE_WORKING_MEMORY,
     },
   }),
   // Per run: tag traces with who it's for (see traceIdentity).

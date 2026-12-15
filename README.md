@@ -73,7 +73,7 @@ All paths are under `src/mastra/`.
    - `npm run build` then `npm run start` otherwise.
 
    The log shows `Sign-in with GitLab: ON` and the addresses it listens on.
-5. **Open the factory:** people open `http://<address>:4000` and sign in with GitLab. New users land on **Settings** to add their Anthropic API key, and a Figma token if they work from designs.
+5. **Open the factory:** people open `http://<address>:4000` and sign in with GitLab. New users land on **Settings** to add their Anthropic API key, and a Figma token if they work from designs. Under **About you**, they can tell the Site Manager about themselves (role, the sites they look after, how they like answers, design tastes). It reads that in every chat of theirs but can't change it.
 
 To try the factory alone on this machine, set `DISABLE_AUTH=true` instead of step 3. The chat app is then at `http://localhost:4000` with no sign-in, using `ANTHROPIC_API_KEY` and `FIGMA_TOKEN` from `.env`.
 

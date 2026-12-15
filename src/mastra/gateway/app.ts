@@ -10,6 +10,7 @@ import { type SessionClaims, readCookie, verifySessionClaims } from '../auth/ses
 import type { FetchLike } from '../integrations/http';
 import { DEFAULT_MODEL_ID, MODEL_CONTEXT_KEY, availableModels, chatNeedsAnthropicKey } from '../factory/models';
 import { hostsFor, localGuard } from './local-guard';
+import type { ProfileStore } from '../factory/user-profile';
 import { MAX_CHAT_BODY_BYTES, PASSED_RESPONSE_HEADERS, decide, sanitizeChatBody, sanitizeFeedbackBody, sanitizeObserveBody } from './proxy';
 
 /**
@@ -23,6 +24,8 @@ export type GatewayOptions = {
   login: LoginConfig | null;
   keyStore: KeyStore | null;
   revoked?: RevokedSessions;
+  /** Each person's "About you" (Settings), read by the Site Manager. */
+  profiles?: ProfileStore;
   /** Mastra server on localhost, e.g. http://localhost:4111 */
   mastraUrl: string;
   /** Built chat app (ui/dist), or null if it hasn't been built. */
@@ -91,7 +94,7 @@ export function createGatewayApp(options: GatewayOptions): Hono {
 
   // Sign-in, sign-out, settings and /factory/me.
   if (login && options.keyStore) {
-    for (const route of factoryRoutes(login, { keyStore: options.keyStore, revoked: options.revoked, fetchImpl: options.fetchImpl })) {
+    for (const route of factoryRoutes(login, { keyStore: options.keyStore, revoked: options.revoked, profiles: options.profiles, fetchImpl: options.fetchImpl })) {
       const { method, path, handler } = route as unknown as { method: string; path: string; handler: Parameters<typeof app.on>[2] };
       app.on(method, path, handler);
     }
