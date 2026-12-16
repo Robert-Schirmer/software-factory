@@ -23,11 +23,17 @@ button { font: inherit; cursor: pointer; }
   .thread-delete { visibility: visible; }
 }
 .sidebar-backdrop { display: none; }
+/* Desktop: the menu button collapses the sidebar and the chat takes the full width. */
+@media (min-width: 761px) {
+  .layout.sidebar-collapsed { grid-template-columns: minmax(0, 1fr); }
+  .layout.sidebar-collapsed .sidebar { display: none; }
+}
 
 main { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
 header { display: flex; align-items: center; gap: 14px; padding: 12px 20px; background: var(--panel); border-bottom: 1px solid var(--line); }
 header .spacer { flex: 1; }
-header .menu { display: none; border: 0; background: none; font-size: 18px; }
+header .menu { border: 0; background: none; font-size: 18px; padding: 2px 6px; margin-left: -6px; border-radius: 6px; color: var(--ink); }
+header .menu:hover { background: var(--line); }
 .notice { margin: 12px 20px 0; padding: 10px 14px; border-radius: 8px; background: var(--notice); }
 
 .chat { flex: 1; display: flex; flex-direction: column; min-height: 0; }
@@ -120,6 +126,5 @@ header .menu { display: none; border: 0; background: none; font-size: 18px; }
   .sidebar { position: fixed; inset: 0 30% 0 0; z-index: 10; transform: translateX(-100%); transition: transform 0.2s; box-shadow: 0 0 24px var(--shadow); }
   .sidebar.open { transform: none; }
   .sidebar-backdrop { display: block; position: fixed; inset: 0; z-index: 9; border: 0; padding: 0; background: rgb(0 0 0 / 0.3); }
-  header .menu { display: block; }
 }
 

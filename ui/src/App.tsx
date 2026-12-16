@@ -52,13 +52,46 @@ export function App() {
   return <Workspace me={me} />;
 }
 
+/** Keep in step with the mobile breakpoint in styles.css. */
+const MOBILE_QUERY = '(max-width: 760px)';
+const SIDEBAR_COLLAPSED_KEY = 'factory.sidebarCollapsed';
+
+/** Browser storage can be unavailable (private windows, blocked site data); the sidebar then just starts shown. */
+function readFlag(key: string): boolean {
+  try {
+    return window.localStorage.getItem(key) === '1';
+  } catch {
+    return false;
+  }
+}
+function writeFlag(key: string, value: boolean) {
+  try {
+    if (value) window.localStorage.setItem(key, '1');
+    else window.localStorage.removeItem(key);
+  } catch {
+    // Not remembered; it still works for this visit.
+  }
+}
+
 function Workspace({ me }: { me: Me }) {
   const [threads, setThreads] = useState<Thread[]>([]);
   const [threadId, setThreadId] = useState<string | null>(threadFromPath());
   // Changes only when the user opens another conversation or starts a new one, so
   // the chat isn't rebuilt when a new conversation gets its ID mid-reply.
   const [chatKey, setChatKey] = useState(() => threadFromPath() ?? 'new');
+  // Mobile: the sidebar is a drawer, closed by default. Desktop: it's shown unless collapsed (remembered).
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => readFlag(SIDEBAR_COLLAPSED_KEY));
+  const toggleSidebar = () => {
+    if (window.matchMedia(MOBILE_QUERY).matches) {
+      setSidebarOpen(open => !open);
+      return;
+    }
+    setSidebarCollapsed(collapsed => {
+      writeFlag(SIDEBAR_COLLAPSED_KEY, !collapsed);
+      return !collapsed;
+    });
+  };
   const [models, setModels] = useState<ModelOption[]>([]);
   const [model, setModel] = useState<string | null>(null);
 
@@ -103,7 +136,7 @@ function Workspace({ me }: { me: Me }) {
   };
 
   return (
-    <div className="layout">
+    <div className={`layout ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}>
       <aside className={`sidebar ${sidebarOpen ? 'open' : ''}`}>
         <button className="new" onClick={() => open(null)}>+ New conversation</button>
         <nav>
@@ -123,7 +156,7 @@ function Workspace({ me }: { me: Me }) {
 
       <main>
         <header>
-          <button className="menu" onClick={() => setSidebarOpen(open => !open)} aria-label="Conversations">☰</button>
+          <button className="menu" onClick={toggleSidebar} aria-label={sidebarCollapsed ? 'Show conversations' : 'Conversations'} title="Show or hide conversations">☰</button>
           <strong>Site Manager</strong>
           <span className="spacer" />
           <ThemeToggle />
