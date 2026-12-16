@@ -11,14 +11,11 @@ import { SITE_FILES } from './site-files';
 import { isProtectedPath } from '../schemas';
 import { type CheckResult, addDependencies, formatFailures, installDependencies, runSiteChecks } from './checks';
 import {
-  type CommitSummary,
   FACTORY_AUTHOR,
   changedPaths,
   checkoutRemoteBranch,
   commitAll,
-  commitsBetween,
   createBranch,
-  isAncestor,
   push,
   pushFastForward,
   restorePaths,
@@ -323,16 +320,6 @@ export async function verifyWithFixes(
   }
 }
 
-/**
- * Commits on main since `lastReconciledSha` that didn't come from the factory:
- * changes developers merged directly in GitLab.
- */
-export async function outsideChanges(siteDir: string, lastReconciledSha: string | null, mainSha: string): Promise<CommitSummary[]> {
-  if (!lastReconciledSha || !(await isAncestor(siteDir, lastReconciledSha, mainSha))) return [];
-  const commits = await commitsBetween(siteDir, lastReconciledSha, mainSha);
-  return commits.filter(commit => !isFactoryCommit(commit));
-}
-
 /** True for commits the factory made, and for the merge or squash commits of factory MRs. */
 export function isFactoryCommit(commit: { author: string; subject: string }): boolean {
   return (
@@ -442,10 +429,6 @@ export function checksLine(checks: CheckResult[]): string {
   return failed.length
     ? `❌ ${failed.map(check => check.name).join(', ')} failed`
     : `✅ ${checks.map(check => check.name).join(', ')}`;
-}
-
-export function commitsMarkdown(commits: CommitSummary[]): string {
-  return commits.map(commit => `- ${commit.sha.slice(0, 8)} ${commit.subject} (${commit.author})`).join('\n');
 }
 
 /** Identifies the work copy's uncommitted changes, to tell whether the builder changed anything. */

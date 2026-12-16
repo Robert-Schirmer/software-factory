@@ -42,7 +42,7 @@ The user starts a chat: "Create a site for Acme Dental in `factory-sites/acme-de
 ### Iterate on a site
 The user says what they want: "On Acme, change the hero headline and add an FAQ page".
 
-1. The agent loads the site from `main` and reports any changes merged outside the factory since its last change (see "Changes made outside the factory").
+1. The agent loads the site from `main`, which already includes any changes merged outside the factory (see "Changes made outside the factory").
 2. **If Figma is linked, the agent checks for discrepancies** between the site and the current Figma file (see below). If it finds any, it lists them and asks the user what to do with each, using `ask_user`.
 3. The agent proposes a scoped change plan (files and pages affected) for approval, then runs `update-site`. The plan is saved on the server (`change-plans.json` in the factory data dir, per person, kept a week); the agent passes only its `planId`, so the builder gets exactly the approved plan.
 4. The agent replies with the MR link. While the MR is open, the user can keep giving feedback in the chat; each approved change is added to the same MR as new commits.
@@ -135,7 +135,7 @@ Developers can open and merge MRs in a site repo directly in GitLab, and merging
 **Catch-up step (start of every factory action on a site):**
 1. Clone the current `main`.
 2. Compare it with the last commit the factory produced or reconciled (`lastReconciledSha` in `.factory/site.json`). If there are commits since then, they came from outside the factory.
-3. The agent reads those commits and their diffs, and tells the user in chat what changed. For example: "Since my last change, 2 MRs were merged by developers: new Team page, footer links updated."
+3. They're reported when someone asks for the site's status. Plans and merge requests don't list them: the change is built on top of them, and git history shows what it's based on.
 4. **Code wins.** Developer changes are never reverted or "fixed" unless the user asks for it.
 5. Derived state is refreshed to match the code, and included in the factory's next MR:
    - `site-plan.json`: new, removed or renamed pages and components.

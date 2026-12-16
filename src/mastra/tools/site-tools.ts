@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { ChangePlanOutputSchema, formatChangePlan, toChangePlan } from '../factory/blueprint';
 import { requireAnthropicKey } from '../factory/models';
 import { git } from '../factory/git';
-import { checkoutWorkBranch, commitsMarkdown, isFactoryCommit, outsideChanges, prepareWorkCopy } from '../factory/pipeline';
+import { checkoutWorkBranch, isFactoryCommit, prepareWorkCopy } from '../factory/pipeline';
 import { planOwner, planStore } from '../factory/plan-store';
 import { mergeRequestComments } from '../factory/mr-comments';
 import { pipelineFailureNote } from '../factory/review';
@@ -149,7 +149,7 @@ const MAX_PAGE_CHARS = 6000;
 export const planSiteChangeTool = createTool({
   id: 'plan_site_change',
   description:
-    "Draft a scoped change plan for an existing site from the user's request: which files change and why. If the site has an open factory merge request, the plan builds on that MR's branch and the change will be added to it. Also reports changes merged outside the factory. Changes nothing; saves the plan and returns its planId. Show the plan to the user and get approval before running update-site with that planId.",
+    "Draft a scoped change plan for an existing site from the user's request: which files change and why. If the site has an open factory merge request, the plan builds on that MR's branch and the change will be added to it. Changes nothing; saves the plan and returns its planId. Show the plan to the user and get approval before running update-site with that planId.",
   inputSchema: z.object({
     projectPath: z.string(),
     request: z.string().describe("The user's change request, including anything clarified in chat"),
@@ -162,7 +162,6 @@ export const planSiteChangeTool = createTool({
     planId: z.string().nullable(),
     /** The open factory MR the change will be added to, if any. */
     openMergeRequest: z.object({ url: z.string(), title: z.string() }).nullable(),
-    outsideChanges: z.string(),
     siteName: z.string(),
   }),
   execute: async ({ projectPath, request }, { mastra, requestContext }) => {
@@ -173,7 +172,6 @@ export const planSiteChangeTool = createTool({
     await checkoutWorkBranch(work, 'update');
     const openMergeRequest = work.openMr ? { url: work.openMr.url, title: work.openMr.title } : null;
     const state = readSiteState(work.siteDir);
-    const outside = await outsideChanges(work.siteDir, state.lastReconciledSha, work.baseSha);
 
     const files = (await git(work.siteDir, ['ls-files'])).split('\n').filter(Boolean);
     const contextFiles = CONTEXT_FILES.map(path => `### ${path}\n\`\`\`\n${readText(work.siteDir, path) ?? '(missing)'}\n\`\`\``).join('\n\n');
@@ -210,20 +208,17 @@ ${pages}`;
           planMarkdown: null,
           planId: null,
           openMergeRequest,
-          outsideChanges: commitsMarkdown(outside),
           siteName: state.name,
         };
       }
       try {
         const changePlan = toChangePlan(output);
-        const outsideMarkdown = commitsMarkdown(outside);
         const planId = planStore().save({ owner: planOwner(requestContext), projectPath, request, plan: changePlan });
         return {
           outOfScope: null,
-          planMarkdown: formatChangePlan(changePlan, { outsideChanges: outsideMarkdown, openMergeRequest }),
+          planMarkdown: formatChangePlan(changePlan, { openMergeRequest }),
           planId,
           openMergeRequest,
-          outsideChanges: outsideMarkdown,
           siteName: state.name,
         };
       } catch (error) {

@@ -73,7 +73,6 @@ First find out whether the site has an open factory merge request. You already k
 **No open factory MR: plan first (this opens the MR).**
 1. Clarify the request if needed, then run plan_site_change. If the user wants the result checked visually (screenshots), say so in the request; the plan decides whether to check (large visual changes only, unless asked).
    - If it returns outOfScope, explain why and suggest alternatives.
-   - If it reports changes merged outside the factory, tell the user briefly (they'll be kept).
 2. Show the plan: your reply is planMarkdown from plan_site_change, exactly as returned. Don't paraphrase it, shorten it or replace it with JSON. It already ends with how to approve. Then stop and wait; don't call any tool in that reply.
 3. Only after the user clearly approves in their next message ("yes", "go ahead", ...), run the update-site workflow with the planId from plan_site_change (the workflow loads the approved plan itself). If the user asked for changes to the plan instead, run plan_site_change again and show the new plan. Reply with the merge request link in one or two sentences, and say further feedback goes straight onto it.
 

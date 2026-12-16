@@ -213,9 +213,8 @@ const ACTION_LABELS = { create: 'New', modify: 'Change', delete: 'Remove' } as c
 /** Human-readable change plan for the chat: what changes, pages, files, warnings. */
 export function formatChangePlan(
   plan: ChangePlan,
-  context: { outsideChanges?: string; openMergeRequest?: { url: string; title: string } | null } = {},
+  context: { openMergeRequest?: { url: string; title: string } | null } = {},
 ): string {
-  const outsideChanges = context.outsideChanges ?? '';
   const target = context.openMergeRequest;
   const lines = [`**${plan.summary}**`, ''];
   if (plan.highlights.length) {
@@ -231,9 +230,6 @@ export function formatChangePlan(
   }
   if (plan.touchesProtectedFiles) {
     lines.push('', '⚠️ **Touches infrastructure or deployment files.** Merging changes how the site is hosted or deployed; review carefully.');
-  }
-  if (outsideChanges.trim()) {
-    lines.push('', '**Changes merged outside the factory** (kept; this change builds on them)', outsideChanges.trim());
   }
   lines.push(
     '',

@@ -3,13 +3,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { BlueprintOutputSchema, type BlueprintOutput, formatChangePlan, routeToFile, toBlueprint, toChangePlan } from './blueprint';
-import { changedPaths, checkoutRemoteBranch, commitAll, commitsBetween, createBranch, git, push, restorePaths, syncMain } from './git';
+import { changedPaths, checkoutRemoteBranch, commitAll, createBranch, git, push, restorePaths, syncMain } from './git';
 import {
   FACTORY_SUBJECT_PREFIX,
   type WorkCopy,
   developerMergeRequest,
   isFactoryCommit,
-  outsideChanges,
   pushToDeveloperMergeRequest,
   revertUnapprovedProtectedChanges,
   updateMergeRequest,
@@ -97,26 +96,7 @@ describe('git helpers', () => {
   });
 });
 
-describe('outside changes', () => {
-  it('lists developer commits since the last reconciled commit, skipping factory commits', async () => {
-    const remote = await createRemote('outside');
-    const work = join(root, 'outside-work');
-    const reconciled = await syncMain(work, remote, null);
-
-    writeFileSync(join(work, 'a.txt'), 'factory');
-    await commitAll(work, `${FACTORY_SUBJECT_PREFIX}Build pages`);
-    writeFileSync(join(work, 'b.txt'), 'developer');
-    await git(work, ['add', '.']);
-    await git(work, ['commit', '--quiet', '--author=Dana Developer <d@example.com>', '-m', 'Fix footer link']);
-    const head = await git(work, ['rev-parse', 'HEAD']);
-
-    const outside = await outsideChanges(work, reconciled, head);
-    expect(outside.map(commit => commit.subject)).toEqual(['Fix footer link']);
-    expect(outside[0].author).toBe('Dana Developer');
-    expect(await commitsBetween(work, reconciled, head)).toHaveLength(2);
-    expect(await outsideChanges(work, null, head)).toEqual([]);
-  });
-
+describe('factory commits', () => {
   it.each([
     [{ author: 'Software Factory', subject: 'Anything' }, true],
     [{ author: 'factory-bot', subject: 'Factory: Add FAQ page' }, true],
@@ -314,16 +294,15 @@ describe('formatChangePlan', () => {
     expect(text).toMatch(/added to the open merge request \[Factory: Create Test Website site\]\(https:\/\/gitlab\.com\/g\/p\/-\/merge_requests\/3\)\. Reply \*\*yes\*\* to add it/);
   });
 
-  it('warns about infrastructure and lists outside changes', () => {
+  it('warns about infrastructure', () => {
     const plan = toChangePlan({
       ...output,
       files: [{ path: 'infra/app.ts', action: 'modify' as const, reason: 'Add CloudFront' }],
       touchesProtectedFiles: true,
     });
-    const text = formatChangePlan(plan, { outsideChanges: '- abc12345 Fix footer link (Dana)' });
+    const text = formatChangePlan(plan);
     expect(text).toContain('⚠️ **Touches infrastructure or deployment files.**');
-    expect(text).toContain('**Changes merged outside the factory**');
-    expect(text).toContain('Fix footer link (Dana)');
+    expect(text).not.toContain('outside the factory');
   });
 });
 

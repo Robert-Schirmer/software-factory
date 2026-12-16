@@ -134,26 +134,3 @@ export async function push(dir: string, branch: string, auth: GitAuth): Promise<
 export async function pushFastForward(dir: string, branch: string, auth: GitAuth): Promise<void> {
   await git(dir, ['push', '--quiet', 'origin', `${branch}:${branch}`], { auth, timeoutMs: 300_000 });
 }
-
-export type CommitSummary = { sha: string; author: string; date: string; subject: string };
-
-/** Commits reachable from `to` but not from `from`, newest first. */
-export async function commitsBetween(dir: string, from: string, to: string): Promise<CommitSummary[]> {
-  const out = await git(dir, ['log', '--format=%H%x1f%an%x1f%aI%x1f%s', `${from}..${to}`]);
-  return out
-    .split('\n')
-    .filter(Boolean)
-    .map(line => {
-      const [sha, author, date, subject] = line.split('\x1f');
-      return { sha, author, date, subject };
-    });
-}
-
-export async function isAncestor(dir: string, ancestor: string, descendant: string): Promise<boolean> {
-  try {
-    await git(dir, ['merge-base', '--is-ancestor', ancestor, descendant]);
-    return true;
-  } catch {
-    return false;
-  }
-}

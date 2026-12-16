@@ -5,7 +5,6 @@ import {
   checksLine,
   commitWork,
   openWorkCopy,
-  outsideChanges,
   prepareWorkCopy,
   publishMergeRequest,
   revertUnapprovedProtectedChanges,
@@ -46,12 +45,9 @@ const OutputSchema = z.object({
   addedToOpenMergeRequest: z.boolean(),
   branch: z.string(),
   summary: z.string(),
-  outsideChanges: z.array(z.string()),
   checks: z.string(),
   notes: z.array(z.string()),
 });
-
-const CommitSchema = z.object({ sha: z.string(), author: z.string(), date: z.string(), subject: z.string() });
 
 const OpenMrSchema = z.object({ iid: z.number(), url: z.string(), title: z.string(), branch: z.string() });
 
@@ -61,7 +57,6 @@ const ContextSchema = PlannedSchema.extend({
   branch: z.string(),
   openMr: OpenMrSchema.nullable(),
   siteName: z.string(),
-  outside: z.array(CommitSchema),
   notes: z.array(z.string()),
 });
 
@@ -76,7 +71,7 @@ const allowedProtected = (plan: z.infer<typeof ChangePlanSchema>) =>
 const prepare = createStep({
   id: 'prepare',
   description:
-    "Load the approved plan, check the project, sync the work copy (to the open factory MR's branch if there is one, otherwise main) and find changes merged outside the factory",
+    "Load the approved plan, check the project, sync the work copy (to the open factory MR's branch if there is one, otherwise main)",
   inputSchema: InputSchema,
   outputSchema: ContextSchema,
   execute: async ({ inputData, requestContext }) => {
@@ -85,8 +80,6 @@ const prepare = createStep({
     const work = await prepareWorkCopy(projectPath, { forNewSite: false });
     const branch = await checkoutWorkBranch(work, 'update');
     const state = readSiteState(work.siteDir);
-    // Developer changes are measured on main, whichever branch the change goes to.
-    const outside = await outsideChanges(work.siteDir, state.lastReconciledSha, work.baseSha);
     return {
       planId: inputData.planId,
       projectPath,
@@ -97,7 +90,6 @@ const prepare = createStep({
       branch,
       openMr: work.openMr,
       siteName: state.name,
-      outside,
       notes: [],
     };
   },
@@ -215,14 +207,12 @@ const publish = createStep({
       `**Checks:** ${inputData.checks}`,
       ...(plan.dependencies.length ? [`**New libraries:** ${plan.dependencies.map(dependency => `\`${dependency.name}\` (${dependency.reason})`).join(', ')}`] : []),
       ...(plan.touchesProtectedFiles ? ['', '⚠️ Changes infrastructure or deployment files; review carefully.'] : []),
-      ...(inputData.outside.length ? ['', `Built on ${inputData.outside.length} change(s) merged outside the factory.`] : []),
       ...(inputData.notes.length ? ['', ...inputData.notes.map(note => `Note: ${note}`)] : []),
     ].join('\n');
 
     const screenshots = await screenshotsMarkdown(work, inputData.visual);
     const notes = screenshots.note && !inputData.notes.includes(screenshots.note) ? [...inputData.notes, screenshots.note] : inputData.notes;
     const section = `${plan.summary}\n\n${details}${screenshots.markdown ? `\n\n${screenshots.markdown}` : ''}`;
-    const outsideList = inputData.outside.map(commit => `${commit.sha.slice(0, 8)} ${commit.subject} (${commit.author})`);
     if (inputData.openMr) {
       const updated = await updateMergeRequest(work, inputData.openMr, { section });
       return {
@@ -230,7 +220,6 @@ const publish = createStep({
         addedToOpenMergeRequest: true,
         branch: inputData.branch,
         summary: plan.summary,
-        outsideChanges: outsideList,
         checks: inputData.checks,
         notes: [...notes, `Added to the open merge request as update ${updated.round}.`],
       };
@@ -246,7 +235,6 @@ const publish = createStep({
       addedToOpenMergeRequest: false,
       branch: inputData.branch,
       summary: plan.summary,
-      outsideChanges: outsideList,
       checks: inputData.checks,
       notes,
     };
